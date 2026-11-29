@@ -1,572 +1,355 @@
-Uniswap Live Tracker (LINK/WETH)
+*Note: the links and images in this document may point to external sources. Please review them before opening.*
 
-BoilerBlockchain Final Project
+# Uniswap Live Tracker (LINK/WETH)
 
-A Python tracker for the LINK/WETH pair on Uniswap v3 (Ethereum mainnet). Every 5 minutes it reads two fee-tier pools, asks the Uniswap quoter what a fixed buy and a fixed sell would return in each pool, and records the Chainlink LINK/ETH answer next to them. It keeps 7 days of history and computes how often each pool gave the better quote.
+**BoilerBlockchain Final Project**
 
-It is read-only. It only makes view calls, holds no wallet or signing key, and cannot trade.
+A Python tracker for the LINK/WETH pair on Uniswap v3 (Ethereum mainnet). Every 5 minutes it reads two fee-tier pools, queries the Uniswap quoter for fixed buy and sell returns in each pool, and records the Chainlink LINK/ETH answer alongside them. It maintains 7 days of rolling history and computes how often each pool provided the better quote.
 
-What it claims and doesn't claim
+The system is read-only: it exclusively issues `view` / `eth_call` queries, holds no wallet or private key, and cannot execute trades.
 
-It claims: "For this trade size, pool A gives you more tokens than pool B right now. Over the last 7 days, A was better X% of the time."
+---
 
-It doesn't claim: "Buy now" or "sell now." Whether to trade at all depends on future prices, which on-chain data can't predict.
+## What it claims and doesn't claim
 
-A quote is not a guaranteed price. It can change before a trade executes.
+* **It claims:** "For this trade size, pool A gives you more tokens than pool B right now. Over the last 7 days, A was better X% of the time."
+* **It doesn't claim:** "Buy now" or "sell now." Deciding whether to trade depends on future price movements, which historical on-chain data cannot predict.
+* A quote is not a guaranteed execution price. It can change before a transaction is mined.
 
-Setup (Windows)
+---
 
-You need 64-bit Windows and a free API key from an Ethereum RPC provider such as Alchemy. No funds or wallet are needed. You don't need to install Python first.
+## Setup (Windows)
 
-From the project folder, run:
+You need 64-bit Windows and a free API key from an Ethereum JSON-RPC provider (such as Alchemy). No funds or wallet are required. You do not need to pre-install Python.
 
+From the repository root, run:
+
+```powershell
 powershell -ExecutionPolicy Bypass -File .\setup.ps1
+```
 
+The script performs the following actions:
+1. Locates a 64-bit Python installation (3.11, 3.12, or 3.14). If none is found, it downloads the official installer from python.org, verifies its published SHA-256 checksum, and performs a local user installation without altering system-wide PATH associations.
+2. Creates `.venv` and installs dependencies from `requirements.txt`. If an existing `.venv` was built with an incompatible Python version, it is purged and rebuilt automatically.
+3. Initializes `.env` from `.env.example` if it does not yet exist.
 
-The script:
+You can rerun `setup.ps1` at any time; it leaves an existing, valid `.venv` intact.
 
-Looks for a 64-bit Python 3.11, 3.12, or 3.14. If there isn't one, it downloads the official installer from python.org, checks it against the SHA-256 checksum python.org publishes, and installs it for your user only. Other Python versions stay installed, and it doesn't change PATH or which Python opens .py files.
+> **Note on Python versions:** `web3` depends on `ckzg`, a C library whose prebuilt Windows wheels cover 64-bit Python 3.9 through 3.14. On experimental releases (such as Python 3.15) or 32-bit runtimes, `pip` attempts to compile `ckzg` from source and will fail unless Microsoft Visual C++ Build Tools are installed.
 
-Builds .venv and installs requirements.txt into it. If an existing .venv was built with a different Python, it deletes and rebuilds it.
+Once setup finishes, open `.env` and paste your RPC key:
+```ini
+RPC_BASE_URL=https://eth-mainnet.g.alchemy.com/v2/
+API_KEY=your_alchemy_api_key_here
+POLL_INTERVAL=300
+```
+`.env` is ignored by git. Never commit API keys.
 
-Creates .env from .env.example if you don't have one yet.
+---
 
-You can rerun it at any time. It keeps a .venv that is already correct.
+## Setup (macOS / Linux)
 
-Note on Python versions: web3 depends on ckzg, a C library whose prebuilt Windows packages cover 64-bit Python 3.9 through 3.14. On newer, pre-release (such as Python 3.15), or 32-bit Python versions, pip tries to compile ckzg from source and fails unless a Microsoft Visual C++ Build Tools compiler is installed.
+Ensure you have Python 3.11, 3.12, or 3.14 installed:
 
-Then open .env and paste your key after API_KEY=. To use Infura, set RPC_BASE_URL=https://mainnet.infura.io/v3/. .env is ignored by git. Never commit a real key.
-
-Setup (macOS / Linux)
-
-You need Python 3.11, 3.12, or 3.14 (or another version that has a prebuilt ckzg package for your platform).
-
+```bash
 python3.12 -m venv .venv
 source .venv/bin/activate
 pip install --upgrade pip
 pip install -r requirements.txt
 cp .env.example .env
+```
 
+Paste your key into `.env`. In subsequent commands, substitute `.venv/bin/python` for Windows-style `.venv\Scripts\python`.
 
-Then paste your key after API_KEY= in .env. In the commands below, use .venv/bin/python where the Windows examples say .venv\Scripts\python.
+---
 
-Run
+## Run
 
-All commands run from the project folder.
+All commands should be executed from the project root.
 
-1. Pre-flight (optional, about 676 CU)
+### 1. Pre-flight Checks (Optional, ~676 CU)
 
+```powershell
 .venv\Scripts\python scripts\preflight.py
+```
 
+Runs diagnostic queries against live mainnet and verifies configuration parameters for `tracker/config.py`: fee tiers by liquidity, 7-day archive depth, QuoterV2 responsiveness, and Chainlink feed connectivity. Exits with a non-zero code if any check fails.
 
-Runs four checks against the real chain and prints which values to put in tracker/config.py: fee tiers by liquidity, archive depth (7 days back), the quoter at the latest and a past block, and the Chainlink feed. It exits non-zero if a check fails.
+### 2. Poller (Member A)
 
-2. Poller
-
+```powershell
 .venv\Scripts\python -m tracker.poller
+```
 
+| Flag | Description |
+|---|---|
+| *(none)* | Catches up on missing historical snapshots, then polls indefinitely. |
+| `--once` | Takes a single snapshot at the latest block, writes `data/cache.json`, and exits. |
+| `--backfill` | Fills historical gaps only, updates `data/cache.json`, and exits. |
+| `--days N` | Number of days of history to retain and use for statistics (default: 7). |
 
-Flag
+The polling interval is governed by the `POLL_INTERVAL` environment variable (in seconds, default `300`). For local testing or demos, use 60 seconds:
 
-What it does
-
-(none)
-
-Catch up on missing history, then poll forever.
-
---once
-
-Take one snapshot at the latest block, write data/cache.json, exit. No catch-up.
-
---backfill
-
-Catch up on history only, write data/cache.json from the newest stored snapshot, exit.
-
---days N
-
-Days of history to keep and use for statistics (default 7).
-
-The poll interval comes from the POLL_INTERVAL environment variable (seconds, default 300). For the demo, use 60:
-
+```powershell
 $env:POLL_INTERVAL = "60"; .venv\Scripts\python -m tracker.poller
+```
 
+*(On macOS/Linux: `POLL_INTERVAL=60 .venv/bin/python -m tracker.poller`)*
 
-On macOS/Linux: POLL_INTERVAL=60 .venv/bin/python -m tracker.poller. You can also put it in .env. Press Ctrl+C to stop.
+The poller generates two files in `data/` (both git-ignored):
 
-The poller writes two files in data/ (ignored by git):
+| File | Format / Purpose |
+|---|---|
+| `data/history.jsonl` | Append-only log of historical snapshots (one JSON record per line). |
+| `data/cache.json` | The latest snapshot combined with 7-day rolling statistics, written atomically. |
 
-File
+Detailed data definitions can be found in [docs/cache_schema.md](docs/cache_schema.md) and [docs/architecture.md](docs/architecture.md).
 
-Content
+### 3. Web Dashboard and Server (Member B)
 
-data/history.jsonl
+Start the FastAPI application to serve the dashboard and REST API:
 
-One snapshot per line, appended after every poll.
-
-data/cache.json
-
-The newest snapshot plus the 7-day stats. Replaced atomically after every poll.
-
-The formats are in docs/cache_schema.md. The data flow and the poller's internals are in docs/architecture.md.
-
-3. Web Dashboard and Server
-
-Start the FastAPI server to host the interactive dashboard and API:
-
+```powershell
 .venv\Scripts\python -m uvicorn tracker.server:app --reload --port 8000
+```
 
+*(On macOS/Linux: `.venv/bin/uvicorn tracker.server:app --reload --port 8000`)*
 
-On macOS/Linux:
+Navigate to **`http://localhost:8000`** in your browser. The dashboard includes:
+* **Live Quotes Table:** Compares the 0.05% and 0.3% pools with real-time green highlights for winning prices.
+* **Recommendation Panel:** Real-time summary detailing the optimal pool and margin advantage.
+* **7-Day Statistics Panel:** Rolling historical win rates, median advantage percentages, and price drift.
+* **Interactive Chart:** Visualizes pool prices against the Chainlink oracle reference benchmark.
+* **DeFi Glossary:** Hoverable inline definitions loaded dynamically from `web/glossary.json`.
 
-.venv/bin/uvicorn tracker.server:app --reload --port 8000
+### 4. Full Integration (Running A & B Concurrently)
 
+* **Terminal 1:** Run the poller loop (`.venv\Scripts\python -m tracker.poller`).
+* **Terminal 2:** Run the web server (`.venv\Scripts\python -m uvicorn tracker.server:app --reload --port 8000`).
+* Open `http://localhost:8000`. The frontend polls `/api/state` every 30 seconds and refreshes as new snapshots arrive.
 
-Open http://localhost:8000 in your browser. The page displays:
+---
 
-Real-time quote table comparing both fee tiers (0.05% and 0.3%).
+## History Seed
 
-Live recommendation banners highlighting the best pool for buying and selling.
+A full 7-day backfill encompasses 2,016 blocks/snapshots. To conserve RPC compute units across team members, historical data can be seeded via `data/history_seed.jsonl`:
 
-7-day performance statistics (win rates, median advantages, and pool drift).
+1. One member executes the backfill and shares `data/history.jsonl` externally, renamed to `history_seed.jsonl`.
+2. The second member places the file in their local `data/` directory.
+3. On first startup, if `data/history.jsonl` is absent, the poller copies `data/history_seed.jsonl` and backfills only the delta between the seed's last timestamp and the current block.
 
-Price chart comparing pool rates against the Chainlink oracle.
+---
 
-Interactive DeFi glossary tooltips.
+## Tests
 
-4. Running Both Together (Full Integration)
+Execute the offline test suite:
 
-Terminal 1: Run the background chain poller (.venv\Scripts\python -m tracker.poller).
-
-Terminal 2: Run the web application server (.venv\Scripts\python -m uvicorn tracker.server:app --reload --port 8000).
-
-Open http://localhost:8000. The frontend polls /api/state every 30 seconds and automatically updates as new on-chain snapshots arrive.
-
-History Seed
-
-A 7-day backfill is 2,016 snapshots. One member runs it once and shares the result, so the other doesn't spend the compute units again. The poller looks for the seed at data/history_seed.jsonl. data/ is ignored by git, so the seed is shared outside the repo:
-
-The member who ran the backfill shares data/history.jsonl (for example as a GitHub release asset or on a shared drive), renamed to history_seed.jsonl.
-
-The other member puts it in data/.
-
-On first start, if data/history.jsonl does not exist, the poller copies the seed to it. Then it fills only the gap between the seed and now.
-
-If data/history.jsonl already exists, the seed is ignored.
-
-Tests
-
+```powershell
 .venv\Scripts\python -m pytest -v -m "not live"
+```
 
+All standard tests run completely offline:
+* **RPC Replay Tests:** Replay pinned on-chain calls from `tests/fixtures/block_26512518.json`.
+* **Synthetic Unit Tests:** Run against deterministic mock chains in `tests/fakes.py`.
+* **Contract Schema Tests:** Use `jsonschema` in `tests/test_contract.py` to ensure poller output and UI mock data conform strictly to `docs/cache.schema.json`.
 
-All tests run offline and need no API key:
+Run specific modules individually:
 
-Replay tests against real chain data use recorded fixtures in tests/fixtures/block_26512518.json (26 recorded RPC calls).
-
-Unit tests use synthetic simulated chains in tests/fakes.py.
-
-Schema contract tests in tests/test_contract.py ensure that both the poller's cache output and the frontend's mock states strictly adhere to docs/cache.schema.json.
-
-To run specific modules:
-
-# Backend tests
+```powershell
+# Member A tests (chain, math, storage, poller, RPC)
 pytest tests/test_chain.py tests/test_config.py tests/test_fixture.py tests/test_poller.py tests/test_pricing.py tests/test_rpc.py tests/test_stats.py tests/test_store.py -v
 
-# Frontend tests
+# Member B tests (oracle and recommendation engine)
 pytest tests/test_oracle.py tests/test_recommend.py -v
 
-# Contract Schema test
+# Contract Schema validation
 pytest tests/test_contract.py -v
+```
 
+To run the live chain integration test (requires a valid `API_KEY` in `.env`):
 
-One test, tests/test_live.py, calls the live Ethereum mainnet. It runs only when API_KEY is set in the environment and -m live is targeted:
-
+```powershell
 pytest -m live -v
+```
 
+To capture a new fixture block (consumes ~26 compute units):
 
-To record a new fixture (requires a key in .env, makes about 26 RPC calls):
+```powershell
+.venv\Scripts\python scripts\record_fixture.py            # Latest block
+.venv\Scripts\python scripts\record_fixture.py --block N  # Specific block
+```
 
-.venv\Scripts\python scripts\record_fixture.py            # latest block
-.venv\Scripts\python scripts\record_fixture.py --block N  # specific block
+---
 
+## What it reads
 
-What it reads
+| Parameter | Value |
+|---|---|
+| Network | Ethereum mainnet (chain ID 1) |
+| UniswapV3Factory | `0x1F98431c8aD98523631AE4a59f267346ea31F984` |
+| QuoterV2 | `0x61fFE014bA17989E743c5F6cB21bF9697530B21e` |
+| Multicall3 | `0xcA11bde05977b3631167028862bE2a173976CA11` |
+| LINK (`token0`) | `0x514910771AF9Ca656af840dff83E8264EcF986CA` |
+| WETH (`token1`) | `0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2` |
+| Chainlink LINK/ETH | `0xDC530D9457755926550b59e8ECcdaE7624181557` (18 decimals) |
+| Fee Tiers | 500 (0.05%) and 3000 (0.3%) |
+| 500 Pool Address | `0x5d4F3C6fA16908609BAC31Ff148Bd002AA6b8c83` |
+| 3000 Pool Address | `0xa6Cc3C2531FdaA6Ae1A3CA84c2855806728693e8` |
+| Buy Size | 0.3 WETH in ($3 \times 10^{17}$ wei), LINK out |
+| Sell Size | 50 LINK in ($50 \times 10^{18}$ wei), WETH out |
+| Block | Pinned block number at poll time for all sub-calls in that snapshot |
 
-Input
+Pool addresses are dynamically resolved at runtime from `factory.getPool(LINK, WETH, fee)`.
 
-Value
+---
 
-Network
+## Pre-flight results
 
-Ethereum mainnet (chain ID 1)
+*Captured at block 26,512,506.*
 
-UniswapV3Factory
+| Fee Tier | Liquidity ($L$) | Buy 0.3 WETH Output | Sell 50 LINK Output |
+|---|---|---|---|
+| 500 (0.05%) | $1.53 \times 10^{22}$ | 54.117 LINK | 0.27676 WETH |
+| 3000 (0.3%) | $3.39 \times 10^{23}$ | 54.072 LINK | 0.27574 WETH |
+| 10000 (1.0%) | $2.28 \times 10^{18}$ | 28.460 LINK | 0.04469 WETH |
 
-0x1F98431c8aD98523631AE4a59f267346ea31F984
+* **Selected Tiers:** 500 and 3000. The 10000 tier was rejected due to insufficient liquidity (0.3 WETH yielded only 28.46 LINK compared to ~54.1 LINK in the other pools).
+* **Tier Competition:** The 500 pool offered better buy execution at the latest block, whereas the 3000 pool offered superior sell execution 7 days prior.
+* **Archive Depth:** Historical queries 7 days back were verified on Alchemy archive endpoints.
+* **Oracle Feeds:** Chainlink returned 0.00557078 WETH/LINK, within 0.6%–0.7% of pool spot prices.
 
-QuoterV2
+---
 
-0x61fFE014bA17989E743c5F6cB21bF9697530B21e
+## Validation checks
 
-Multicall3
+At startup, the poller validates core immutables and halts immediately if any check fails:
 
-0xcA11bde05977b3631167028862bE2a173976CA11
+| Check | Failure Condition Caught |
+|---|---|
+| Chain ID == 1 | RPC provider pointing to a testnet or incorrect chain |
+| `getPool` != `0x0` | Invalid token pairing or non-existent pool tier |
+| `pool.factory()` matches | Pool deployed by an unverified or rogue factory contract |
+| `token0` / `token1` match | Transposed or incorrect token addresses |
+| Fee and tick spacing match | Inconsistent Uniswap v3 fee tier configuration |
+| Token symbols and decimals | Deviations from expected LINK / WETH (18 decimals each) |
+| Chainlink description | Mismatched oracle aggregator pair |
 
-LINK (token0)
+Runtime consistency checks executed on every poll:
 
-0x514910771AF9Ca656af840dff83E8264EcF986CA
+| Check | Handling |
+|---|---|
+| $\sqrt{P}$ agrees with $1.0001^{\text{tick}}$ | If inconsistent, marks `"price_check": "failed"`, preserves raw slot data, and omits the formatted price. |
+| Multicall sub-call failure | Isolates failed sub-queries; unaffected pool metrics decode normally. |
+| RPC connection error | Automatically masks credentials as `<API_KEY>` in error logs. |
 
-WETH (token1)
+---
 
-0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2
+## Compute Unit (CU) Budget
 
-Chainlink LINK/ETH
+Based on Alchemy's free tier allowance of 30M compute units per month:
 
-0xDC530D9457755926550b59e8ECcdaE7624181557 (18 decimals)
+| Method | Base CU Cost |
+|---|---|
+| `eth_call` (Multicall3 batch) | 26 |
+| `eth_getBlockByNumber` | 16 |
+| `eth_blockNumber` | 10 |
 
-Fee tiers
+Each poll consumes exactly: $10 + 16 + 26 = 52\text{ CU}$.
 
-500 (0.05%) and 3000 (0.3%)
+| Activity | Frequency | Monthly Spend |
+|---|---|---|
+| Regular Polling (5 min interval) | 8,640 polls / month | ~450,000 CU |
+| 7-Day History Backfill | 2,016 blocks (one-off) | ~85,000 CU |
+| Startup Preflight | Run once | ~676 CU |
+| Test Suite / Fixture Runs | Replays local fixtures | Minimal |
+| **Total Monthly Usage** | | **~0.54M CU (~1.8% of 30M limit)** |
 
-500 pool
+---
 
-0x5d4F3C6fA16908609BAC31Ff148Bd002AA6b8c83
+## Troubleshooting
 
-3000 pool
+* **`Failed to build ckzg` during install:** Occurs when running on Python 3.15 or unindexed 32-bit versions without MSVC installed. Recreate `.venv` using Python 3.11 or 3.12 64-bit and re-run `pip install -r requirements.txt`.
+* **`The term 'source' is not recognized` (PowerShell):** `source` is a bash built-in. Under Windows PowerShell, activate with `.\.venv\Scripts\Activate.ps1`.
+* **Execution Policy Restriction:** If script execution is blocked in PowerShell, execute `Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope Process` in your current terminal session.
+* **`ModuleNotFoundError: No module named 'dotenv'` / `'web3'`:** The virtual environment is either inactive or packages failed to install. Activate `.venv` and verify installation with `pip list`.
+* **`poll failed (attempt 1)`:** Temporary RPC communication glitch. The poller caches the last known state with `"rpc_status": "error"`, waits 60 seconds, and attempts one retry before resuming schedule.
+* **HTTP 429 (Rate Limit):** The poller uses an exponential backoff schedule (2s, 4s, 8s). If limits persist, it shuts down cleanly and resumes from the newest stored block on restart.
 
-0xa6Cc3C2531FdaA6Ae1A3CA84c2855806728693e8
+---
 
-Buy size
+## Limitations
 
-0.3 WETH in (3 * 10**17 wei), LINK out
+* **RPC Trust:** State data is accepted directly from the RPC provider without light-client cryptographic proof verification.
+* **Simulated vs. Realized Slippage:** Quoter output reflects current liquidity distribution; active execution may suffer from slippage or MEV sandwiching.
+* **Discrete Sampling:** 5-minute sampling intervals will overlook short-lived arbitrage opportunities that resolve within seconds.
+* **Concentrated Liquidity Representation:** Raw liquidity values are not directly comparable across different fee tiers due to varying tick boundaries.
+* **Oracle Heartbeat:** The Chainlink LINK/ETH feed updates on deviation or heartbeat triggers and may lag real-time spot rates during low-volatility intervals.
 
-Sell size
+---
 
-50 LINK in (50 * 10**18 raw), WETH out
+## Security and Trust Assumptions
 
-Block
+| Threat / Risk | Impact | Mitigation Strategy | Inherent Limitation |
+|---|---|---|---|
+| **Flash-Loan Pool Manipulation** | Artificially skewed spot prices and faulty winner recommendations | Suppresses pool quotes if spot price deviates > 5% from the Chainlink reference feed (`tracker/recommend.py`) | Micro-manipulations under the 5% threshold remain undetectable by oracle checks |
+| **Execution Slippage & MEV** | Quoted swap values differ from realized returns | UI explicitly marks all values as simulated and non-guaranteed, referencing current block numbers | Read-only architecture cannot protect on-chain transactions |
+| **Oracle Feed Degradation / Stale Feeds** | False positive/negative price anomalies | Heartbeat validation (`ORACLE_HEARTBEAT_LIMIT`), non-positive answer checks, and automatic fallback banners | Relies on Chainlink validator consensus |
+| **RPC Interruption / Data Poisoning** | Inability to update state | Retry mechanism (60s backoff), fallback to cached state marked `"rpc_status": "error"`, startup sanity checks | Stale state served during prolonged outages |
+| **Credential Leakage** | Compromised RPC quota | `.env` strictly git-ignored; regex filters strip API keys from client logs and error payloads | Local machine compromises remain out of scope |
+| **File Lock Contention** | Concurrent read/write errors | Single-writer model (poller writes, server reads), atomic file swaps (`os.replace`), and retry read loops | Running multiple concurrent pollers will trigger write collisions |
 
-Latest block at poll time, pinned for every read of that snapshot
+---
 
-The pool addresses are not hardcoded. The poller gets them from factory.getPool(LINK, WETH, fee) at startup.
+## Bounty Claims
 
-Pre-flight results
+### 1. Oracle Feed (Main Bounty)
+* **Description:** Integrates the Chainlink LINK/ETH mainnet aggregator (`0xDC530D9457755926550b59e8ECcdaE7624181557`) into the Multicall loop as an independent price benchmark.
+* **Implementation Details:** Full heartbeat and sanity validation handling stale rounds, non-positive values, and extreme pool deviations (> 5%). The system displays an explicit warning banner ("Oracle unavailable: sanity check off") and maintains core quote comparison even if oracle feeds degrade.
+* **Evidence:** `tracker/oracle.py`, `tracker/recommend.py`, `tests/test_oracle.py`, `tests/test_recommend.py`.
 
-Run at block 26,512,506 (Nov 28, 2026).
+### 2. Functional Front End
+* **Description:** End-to-end interactive dashboard presenting real-time quotes, actionable recommendations, 7-day rolling statistics, and historical price charts.
+* **Implementation Details:** Live alert banners for stale cache reads, RPC failures, abnormal price movements, and missed polling cycles (> 12 minutes); responsive layout with dynamic DeFi glossary tooltips.
+* **Evidence:** `web/index.html`, `web/app.js`, `web/glossary.json`, `web/sample_state.json`, `tracker/server.py`.
 
-Fee tier
+### 3. Advanced Testing (Hypothesis & Contract Testing)
+* **Description:** Comprehensive property-based fuzzing and JSON Schema contract validation.
+* **Implementation Details:** Hypothesis tests verifying square-root price math invariants (`tests/test_pricing.py`) and statistical sum consistency (`tests/test_stats.py`); strict schema validation against `docs/cache.schema.json`.
+* **Evidence:** `tests/test_pricing.py`, `tests/test_stats.py`, `tests/test_contract.py`.
 
-Pool liquidity
+---
 
-Buy 0.3 WETH gives
+## Contribution Statement
 
-Sell 50 LINK gives
+### Member A: Gunyoung Kim
+* **Module Ownership:** `tracker/config.py`, `tracker/abi.py`, `tracker/rpc.py`, `tracker/pricing.py`, `tracker/chain.py`, `tracker/store.py`, `tracker/stats.py`, `tracker/poller.py`, `scripts/preflight.py`, `scripts/record_fixture.py`, `tests/fakes.py`, `tests/fixtures/`, `tests/test_chain.py`, `tests/test_config.py`, `tests/test_fixture.py`, `tests/test_poller.py`, `tests/test_pricing.py`, `tests/test_rpc.py`, `tests/test_stats.py`, `tests/test_store.py`, `tests/test_live.py`, `docs/architecture.md`.
+* **Key Deliverables:** Implemented contract discovery, custom ABI encoding/decoding, Multicall3 batching, Python `Fraction` exact price calculation, atomic JSON storage, rolling stats calculation, and chain replay test suites.
 
-500
+### Member B: Henry Frederick Niemann
+* **Module Ownership:** `tracker/thresholds.py`, `tracker/oracle.py`, `tracker/recommend.py`, `tracker/server.py`, `web/index.html`, `web/app.js`, `web/glossary.json`, `web/sample_state.json`, `tests/test_oracle.py`, `tests/test_recommend.py`.
+* **Key Deliverables:** Implemented Chainlink feed validation logic, recommendation evaluation engine, FastAPI asynchronous web service, responsive Bootstrap/JS dashboard, and automated error banner handling.
 
-1.53e22
+### Shared Deliverables
+* Joint specification of `docs/cache_schema.md` and `docs/cache.schema.json`.
+* Contract schema validation tests (`tests/test_contract.py`).
+* Integration testing and repository documentation.
 
-54.117 LINK
+---
 
-0.27676 WETH
+## Web Page / Server
 
-3000
+The dashboard interface and API are powered by Member B's FastAPI service (`tracker/server.py`).
 
-3.39e23
+### Design Rules & Cache Contract
+* **Unidirectional Data Flow:** The web server strictly reads from `data/cache.json` and performs zero write operations to storage.
+* **On-Demand Rule Evaluation:** Recommendations, oracle evaluations, and price drift assessments are computed dynamically in memory upon each `GET /api/state` request.
+* **Lock Resiliency:** The server checks file modification timestamps (`mtime`) before reading. If a read fails due to file contention, the previous valid memory state is returned with `"cache_status": "stale_read"`. If no cache exists, it serves `{"status": "no_data"}`.
 
-54.072 LINK
+### Endpoint: `GET /api/state`
 
-0.27574 WETH
+Sample payload structure:
 
-10000
-
-2.28e18
-
-28.46 LINK
-
-0.04469 WETH
-
-Tiers chosen: 500 and 3000. The 10000 pool is far too shallow: 0.3 WETH bought only 28.46 LINK there, against about 54.1 in the other two.
-
-The two tiers compete. The 500 pool is better at the latest block. Seven days earlier the 3000 pool narrowly won the sell (0.255465 vs 0.255406 WETH).
-
-Archive reads: 7 days back works on Alchemy.
-
-Chainlink LINK/ETH: description LINK / ETH, 18 decimals, answer 0.00557078 WETH per LINK, last updated 317.6 minutes before the latest block. The heartbeat is long, so a stale limit has to be generous. Pool prices were within 0.6 to 0.7% of the answer.
-
-Validation checks
-
-At startup, for each pool, the tracker stops with a specific error if any of these fail:
-
-Check
-
-What it catches
-
-Chain ID is 1
-
-An RPC URL for the wrong network
-
-getPool is not the zero address
-
-A wrong token or fee tier, or a pool that doesn't exist
-
-pool.factory() is the Uniswap factory
-
-A pool that didn't come from the expected factory
-
-token0 and token1 are LINK and WETH
-
-Wrong token inputs
-
-Fee matches the tier, and tick spacing matches (10 for 500, 60 for 3000)
-
-Mismatched fee settings
-
-Symbols are LINK and WETH, both with 18 decimals
-
-Wrong assumptions about the tokens, which would skew the price
-
-Chainlink description is LINK / ETH and decimals are 18
-
-The wrong feed
-
-One more check runs on every snapshot, not only at startup:
-
-Check
-
-What it catches
-
-Price from sqrtPriceX96 agrees with 1.0001^tick
-
-Mistakes in the price formula or inconsistent data
-
-If this one fails, the tracker does not stop. It marks that pool "price_check": "failed" in the snapshot, keeps the raw values, and leaves the price empty. If slot0 itself fails, the pool is marked "missing". A failed sub-call inside the Multicall blanks only that value; the rest of the snapshot still decodes.
-
-If an RPC request fails, the error message has the API key replaced with <API_KEY>, because these errors can quote the full URL.
-
-Compute unit (CU) budget
-
-Alchemy's free plan gives 30M CU per month. The costs below are the values in tracker/config.py (CU_COSTS), and the poller logs the CU each poll spends.
-
-Request
-
-CU
-
-eth_call
-
-26
-
-eth_getBlockByNumber
-
-16
-
-eth_blockNumber
-
-10
-
-One poll is eth_blockNumber + eth_getBlockByNumber + one Multicall3 eth_call. That is 10 + 16 + 26 = 52 CU, no matter how many pools or quotes it contains.
-
-Item
-
-Count
-
-CU
-
-Polling every 5 minutes (8,640 polls per month)
-
-8,640 x 52
-
-about 450K per month
-
-7-day backfill, run once
-
-2,016 x 42 (block + Multicall)
-
-about 85K
-
-Catch-up after a restart
-
-only the missing snapshots
-
-small
-
-Pre-flight
-
-one run
-
-about 676
-
-Fixture recording
-
-26 calls
-
-small
-
-Total monthly spend
-
-
-
-~0.60M CU (< 2.0% of 30M quota)
-
-For comparison, the Milestone 6 script cost about 390 CU per run, for one pool. Polled every minute, that would be about 17M CU per month.
-
-Troubleshooting
-
-Failed to build ckzg during install: pip ran on a Python version that ckzg has no prebuilt wheel for (such as Python 3.15 experimental). Run setup.ps1 or install Python 3.11 or 3.12 64-bit, create a fresh .venv, and rerun pip install -r requirements.txt.
-
-The term 'source' is not recognized (Windows PowerShell): source is a bash command. On PowerShell, run .\.venv\Scripts\Activate.ps1.
-
-PowerShell Execution Policy Error: If script execution is restricted, run Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope Process in your PowerShell window, then activate again.
-
-ModuleNotFoundError: No module named 'dotenv' (or 'web3'): .venv is missing packages. Ensure your virtual environment is active before running pip install -r requirements.txt.
-
-Missing API key: open .env and paste your key after API_KEY=: .env doesn't exist or API_KEY is empty.
-
-The poller exits with a message like expected chain 1 ... or unexpected pair ...: a startup validation check failed (see the table above).
-
-poll failed (attempt 1) in the log: a poll could not read the chain. The poller writes the last good snapshot to cache.json with "rpc_status": "error", waits 60 seconds, and retries once.
-
-HTTP 429 (too many requests): during catch-up, the poller backs off 2, 4, and 8 seconds and retries the block. If it still fails, it exits cleanly; rerunning resumes from the last stored block.
-
-A broken last line in history.jsonl: a crash can leave a half-written line. It is safely skipped on read.
-
-Archive errors during catch-up: the RPC provider cannot serve blocks that far back. Use a smaller --days parameter.
-
-Limitations
-
-Trust in the RPC provider: the tracker believes what the provider returns. It doesn't verify state with proofs.
-
-Quotes are not executed trades: the price can move, or be sandwiched, before a trade lands.
-
-Snapshots, not a stream: 5-minute snapshots miss gaps that arbitrage closes within a few blocks. The statistics describe typical differences, not every opportunity.
-
-Two tiers only: one pair, two fee tiers, Uniswap v3 only. The 10000 tier is too thin to compare fairly.
-
-Concentrated liquidity: the liquidity value is only roughly comparable between tiers. The comparison uses the quotes instead.
-
-Long Chainlink heartbeat: the LINK/ETH feed can be hours old and still valid, so it is only a rough sanity check on pool prices.
-
-Security and Trust Assumptions
-
-Threat / Risk
-
-Impact
-
-Mitigation Strategy
-
-Inherent Limitation
-
-Pool Price Manipulation (Flash loans)
-
-Distorted pool prices leading to misleading winner quotes
-
-Quotes are hidden if pool spot price deviates > 5% from Chainlink reference (tracker/recommend.py)
-
-Smaller manipulations (< 5%) within a block can pass through
-
-Execution Slippage / Frontrunning
-
-Quoted returns differ from actual trade execution
-
-Explicit "Not a guaranteed price" banner and block timestamps displayed on every UI recommendation
-
-Read-only tracker cannot modify trade execution or prevent MEV
-
-Oracle Feed Stagnation / Failure
-
-Outdated or invalid reference price
-
-Stale heartbeat checking (ORACLE_HEARTBEAT_LIMIT), negative/zero answer detection, non-blocking warning banners
-
-Relies on decentralized Chainlink validator network
-
-RPC Provider Outages / Errors
-
-Failure to obtain live snapshot
-
-Double-try backoff (60s retry), serving last known good cache with rpc_status: error
-
-Stale data served until RPC restores
-
-API Key Exposure
-
-Quota exhaustion by third parties
-
-.env strictly added to .gitignore, API keys redacted from RpcError logs, client only calls local API
-
-None
-
-Concurrent File Contention
-
-Corrupted cache reads
-
-One-writer architecture (poller writes, server reads), atomic tempfile renaming via os.replace with retry backoff
-
-Only one poller instance should target data/ at a time
-
-Bounty Claims
-
-1. Oracle Feed (Main Bounty)
-
-What: Integrates the Chainlink LINK/ETH mainnet feed (0xDC530D9457755926550b59e8ECcdaE7624181557) into the Multicall loop as an independent sanity check on pool prices.
-
-Beyond the Core: Full validation against stale heartbeats, invalid rounds, non-positive answers, and pool price deviations exceeding 5%. Graceful degradation displays pool quotes with an informational warning banner ("Oracle unavailable: sanity check off") if the oracle is down or unreadable.
-
-Evidence Files: tracker/oracle.py, tracker/recommend.py, tests/test_oracle.py, tests/test_recommend.py.
-
-2. Functional Front End
-
-What: Complete user flow from live quotes to live recommendations, 7-day rolling statistics, historical price charts, and an interactive DeFi glossary.
-
-Beyond the Core: Real-time banner alerts for RPC disconnects, stale cache reads, abnormal pool prices, and quote unavailability; warning when data is older than 12 minutes (two missed polls); fully responsive Bootstrap layout.
-
-Evidence Files: web/index.html, web/app.js, web/glossary.json, web/sample_state.json, tracker/server.py.
-
-3. Advanced Testing (Hypothesis & Contract Testing)
-
-What: Property-based testing with Hypothesis fuzzing price conversions (tests/test_pricing.py) and win-rate sum invariant testing (tests/test_stats.py).
-
-Beyond the Core: Offline testing architecture using recorded fixtures (tests/fixtures/block_26512518.json) and schema contract enforcement against docs/cache.schema.json.
-
-Evidence Files: tests/test_pricing.py, tests/test_stats.py, tests/test_contract.py.
-
-Contribution Statement
-
-Gunyoung Kim
-
-Owned Modules: tracker/config.py, tracker/abi.py, tracker/rpc.py, tracker/pricing.py, tracker/chain.py, tracker/store.py, tracker/stats.py, tracker/poller.py, scripts/preflight.py, scripts/record_fixture.py, tests/fakes.py, tests/fixtures/, tests/test_chain.py, tests/test_config.py, tests/test_fixture.py, tests/test_poller.py, tests/test_pricing.py, tests/test_rpc.py, tests/test_stats.py, tests/test_store.py, tests/test_live.py, docs/architecture.md.
-
-Primary Contributions: On-chain contract discovery and validation, Multicall3 batching architecture, backfill catch-up loop, exact pricing math with Fraction, and 7-day rolling statistics calculation.
-
-Henry Frederick Niemann
-
-Owned Modules: tracker/thresholds.py, tracker/oracle.py, tracker/recommend.py, tracker/server.py, web/index.html, web/app.js, web/glossary.json, web/sample_state.json, tests/test_oracle.py, tests/test_recommend.py.
-
-Primary Contributions: Chainlink oracle interpretation engine, recommendation calculation rules, FastAPI server with fault-tolerant cache reading, interactive frontend dashboard with automated banners, and test suites for oracle and recommendation logic.
-
-Shared Collaboration
-
-Definition of docs/cache_schema.md and docs/cache.schema.json.
-
-Contract validation test suite (tests/test_contract.py).
-
-Final system integration, live end-to-end testing, and presentation preparation.
-
-Web Page / Server
-
-The dashboard frontend and backend API are hosted by a FastAPI service (tracker/server.py).
-
-Architecture & Cache Contract
-
-Read-Only Server: The server only reads data/cache.json and never writes back.
-
-Interpretation on Request: Judgments (oracle status ok/stale/invalid, abnormal price flags, and winner recommendations) are computed on each GET /api/state request in memory and never written to disk.
-
-Fault-Tolerant Cache: The server re-reads data/cache.json only when its modified timestamp (mtime) changes. If reading fails (due to a Windows file lock or mid-write state), the server continues serving the last good in-memory snapshot with "cache_status": "stale_read". If no data exists yet, it returns {"status": "no_data"} and the frontend displays "Waiting for first poll."
-
-API Endpoint: GET /api/state
-
-Returns the complete system state as JSON:
-
+```json
 {
   "status": "ready",
   "cache_status": "ok",
@@ -574,45 +357,51 @@ Returns the complete system state as JSON:
   "timestamp": 1795854359,
   "base_fee_wei": "41784525",
   "rpc_status": "ok",
-  "pools": [ ... ],
-  "oracle_status": { "price": 0.00557078, "updated_at": 1795835159, "status": "ok", "reason": null },
-  "recommendations": { "buy": { ... }, "sell": { ... } },
-  "stats": { ... }
+  "pools": [
+    {
+      "fee": 500,
+      "address": "0x5d4F3C6fA16908609BAC31Ff148Bd002AA6b8c83",
+      "price_weth_per_link": 0.00511894,
+      "quote_buy_link_out": "58605882194012019200",
+      "quote_sell_weth_out": "255465192019201900",
+      "liquidity": "15300000000000000000000"
+    },
+    {
+      "fee": 3000,
+      "address": "0xa6Cc3C2531FdaA6Ae1A3CA84c2855806728693e8",
+      "price_weth_per_link": 0.00512140,
+      "quote_buy_link_out": "58578120194012019200",
+      "quote_sell_weth_out": "255406120192019200",
+      "liquidity": "339000000000000000000000"
+    }
+  ],
+  "oracle_status": {
+    "price": 0.00557078,
+    "updated_at": 1795835159,
+    "status": "ok",
+    "reason": null
+  },
+  "recommendations": {
+    "buy": { "winner": "0.05%", "advantage_pct": 0.0474, "status": "ok", "reason": "Pool 0.05% gives 0.047% more" },
+    "sell": { "winner": "0.05%", "advantage_pct": 0.0231, "status": "ok", "reason": "Pool 0.05% gives 0.023% more" }
+  },
+  "stats": {
+    "sample_count": 2016,
+    "buy_win_rate_500": 0.812,
+    "buy_win_rate_3000": 0.188,
+    "sell_win_rate_500": 0.745,
+    "sell_win_rate_3000": 0.255
+  }
 }
+```
 
+---
 
-Frontend Features (web/)
+## Sources
 
-Quotes Table: Displays current price, liquidity, buy output (LINK received for 0.3 WETH), and sell output (WETH received for 50 LINK) for both the 0.05% and 0.3% pools. The winning quote in each direction is highlighted in green.
-
-Recommendation Panel: Gives plain-language comparative guidance (e.g., "Pool 0.05% gives 0.085% more" or "About the same").
-
-7-Day Statistics Panel: Shows win rates, median advantages, and pool price drift percentage over the 7-day window.
-
-Price Chart: Built with Chart.js, rendering pool prices alongside the Chainlink oracle reference line.
-
-DeFi Glossary Tooltips: Hovering over underlined terms (fee tier, liquidity, price impact, slippage, quote, oracle, impermanent loss, tick) loads definitions dynamically from web/glossary.json.
-
-Dynamic Banners: Warning banners appear for:
-
-Oracle unavailable: sanity check off (if Chainlink is stale or invalid)
-
-RPC error, showing last known prices (if a poll fails)
-
-Price looks abnormal (if a pool price deviates > 5% from Chainlink)
-
-Data may be out of date (if data is older than 12 minutes / two missed polls)
-
-Sources
-
-Uniswap v3 Ethereum deployments: factory and WETH addresses
-
-IUniswapV3PoolState.sol: slot0 and liquidity
-
-IUniswapV3PoolImmutables.sol: factory, token0, token1, fee, tickSpacing
-
-IUniswapV3Factory.sol: getPool
-
-Uniswap v3-periphery: QuoterV2
-
-Multicall3: aggregate3
+* [Uniswap v3 Ethereum Deployments](https://developers.uniswap.org/docs/protocols/v3/deployments/v3-ethereum-deployments): Factory and token contract registries
+* [`IUniswapV3PoolState.sol`](https://github.com/Uniswap/v3-core/blob/main/contracts/interfaces/pool/IUniswapV3PoolState.sol): Storage layout for `slot0` and `liquidity`
+* [`IUniswapV3PoolImmutables.sol`](https://github.com/Uniswap/v3-core/blob/main/contracts/interfaces/pool/IUniswapV3PoolImmutables.sol): Interface for pool immutables (`factory`, `token0`, `token1`, `fee`, `tickSpacing`)
+* [`IUniswapV3Factory.sol`](https://github.com/Uniswap/v3-core/blob/main/contracts/interfaces/IUniswapV3Factory.sol): Core factory interface for `getPool` lookup
+* [Uniswap v3-periphery](https://github.com/Uniswap/v3-periphery): Specifications for `QuoterV2` return encodings
+* [Multicall3](https://github.com/mds1/multicall): Contract specification for `aggregate3`
