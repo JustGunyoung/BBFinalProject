@@ -75,10 +75,11 @@ All commands should be executed from the project root.
 
 Runs diagnostic queries against live mainnet and verifies configuration parameters for `tracker/config.py`: fee tiers by liquidity, 7-day archive depth, QuoterV2 responsiveness, and Chainlink feed connectivity. Exits with a non-zero code if any check fails.
 
-### 2. Poller (Member A)
+### 2. Poller
 
 ```powershell
-.venv\Scripts\python -m tracker.poller
+.\.venv\Scripts\Activate.ps1
+python -m tracker.poller
 ```
 
 | Flag | Description |
@@ -105,12 +106,15 @@ The poller generates two files in `data/` (both git-ignored):
 
 Detailed data definitions can be found in [docs/cache_schema.md](docs/cache_schema.md) and [docs/architecture.md](docs/architecture.md).
 
-### 3. Web Dashboard and Server (Member B)
+### 3. Web Dashboard and Server
 
 Start the FastAPI application to serve the dashboard and REST API:
 
+In another terminal
 ```powershell
-.venv\Scripts\python -m uvicorn tracker.server:app --reload --port 8000
+.\.venv\Scripts\Activate.ps1
+uvicorn tracker.server:app --reload --port 8000
+
 ```
 
 *(On macOS/Linux: `.venv/bin/uvicorn tracker.server:app --reload --port 8000`)*
@@ -122,7 +126,7 @@ Navigate to **`http://localhost:8000`** in your browser. The dashboard includes:
 * **Interactive Chart:** Visualizes pool prices against the Chainlink oracle reference benchmark.
 * **DeFi Glossary:** Hoverable inline definitions loaded dynamically from `web/glossary.json`.
 
-### 4. Full Integration (Running A & B Concurrently)
+### 4. Full Integration
 
 * **Terminal 1:** Run the poller loop (`.venv\Scripts\python -m tracker.poller`).
 * **Terminal 2:** Run the web server (`.venv\Scripts\python -m uvicorn tracker.server:app --reload --port 8000`).
@@ -156,10 +160,10 @@ All standard tests run completely offline:
 Run specific modules individually:
 
 ```powershell
-# Member A tests (chain, math, storage, poller, RPC)
+# Backend tests (chain, math, storage, poller, RPC)
 pytest tests/test_chain.py tests/test_config.py tests/test_fixture.py tests/test_poller.py tests/test_pricing.py tests/test_rpc.py tests/test_stats.py tests/test_store.py -v
 
-# Member B tests (oracle and recommendation engine)
+# Frontend tests (oracle and recommendation engine)
 pytest tests/test_oracle.py tests/test_recommend.py -v
 
 # Contract Schema validation
@@ -321,11 +325,11 @@ Each poll consumes exactly: $10 + 16 + 26 = 52\text{ CU}$.
 
 ## Contribution Statement
 
-### Member A: Gunyoung Kim
+###  Gunyoung Kim
 * **Module Ownership:** `tracker/config.py`, `tracker/abi.py`, `tracker/rpc.py`, `tracker/pricing.py`, `tracker/chain.py`, `tracker/store.py`, `tracker/stats.py`, `tracker/poller.py`, `scripts/preflight.py`, `scripts/record_fixture.py`, `tests/fakes.py`, `tests/fixtures/`, `tests/test_chain.py`, `tests/test_config.py`, `tests/test_fixture.py`, `tests/test_poller.py`, `tests/test_pricing.py`, `tests/test_rpc.py`, `tests/test_stats.py`, `tests/test_store.py`, `tests/test_live.py`, `docs/architecture.md`.
 * **Key Deliverables:** Implemented contract discovery, custom ABI encoding/decoding, Multicall3 batching, Python `Fraction` exact price calculation, atomic JSON storage, rolling stats calculation, and chain replay test suites.
 
-### Member B: Henry Frederick Niemann
+### Henry Frederick Niemann
 * **Module Ownership:** `tracker/thresholds.py`, `tracker/oracle.py`, `tracker/recommend.py`, `tracker/server.py`, `web/index.html`, `web/app.js`, `web/glossary.json`, `web/sample_state.json`, `tests/test_oracle.py`, `tests/test_recommend.py`.
 * **Key Deliverables:** Implemented Chainlink feed validation logic, recommendation evaluation engine, FastAPI asynchronous web service, responsive Bootstrap/JS dashboard, and automated error banner handling.
 
